@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The bot template no longer writes the bot token to the service logs. With the root logger at `INFO`, `httpx` logged every Bot API request URL, and those URLs contain the token. The template now sets the `httpx` logger to `WARNING`, as the python-telegram-bot examples do. Bots already installed from v1.0.0 get the fix by adding the same line to their `bot.py`.
+
 ## Telegram Bot Termux Kit v1.0.0 — 2026-05-20
 
 ### Summary
