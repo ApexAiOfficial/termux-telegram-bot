@@ -20,6 +20,9 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# httpx logs every request URL at INFO, and Bot API URLs contain the bot token.
+# Keep it at WARNING so the token never reaches the runit service logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("telegram_bot_template")
 
 
