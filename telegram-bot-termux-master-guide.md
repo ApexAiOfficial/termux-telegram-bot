@@ -76,6 +76,7 @@ The gate sequence is:
 6. `BOT_TOKEN` validates safely
 7. Telegram `getMe` passes
 8. only then runit service is registered
+9. the service is enabled, and started if the termux-services daemon is running
 
 This prevents a reboot/startup crash loop where a service keeps restarting with a missing or invalid token.
 
@@ -124,6 +125,16 @@ Keeps setup to the required Python bot foundation.
 
 ```bash
 bash telegram-bot-termux-bootstrap.sh --minimal
+```
+
+### `--replace-edited`
+
+Rerunning the bootstrap keeps your edited `bot.py`, `requirements.txt` and `README.md`. Files you never
+edited get the new template. Use this flag only when you want the template back over your edits; each
+replaced file is backed up to `BOT_PATH/.telegram-kit-backups` first.
+
+```bash
+bash telegram-bot-termux-bootstrap.sh --replace-edited
 ```
 
 ### `--dry-run`
@@ -233,15 +244,15 @@ Expected venv path:
 
 The bootstrap installs requirements inside that venv, not globally.
 
-## 15. Requirements pin
+## 15. Requirements range
 
-The template requirement is:
+The template requirement is a version range, not an exact pin:
 
 ```text
 python-telegram-bot>=22.0,<23.0
 ```
 
-That keeps the bot on the v22 API family while avoiding accidental migration to a future incompatible major version.
+pip installs the newest 22.x release. That keeps the bot on the v22 API family while avoiding accidental migration to a future incompatible major version. `bot-health.sh` checks the version that is actually installed in the venv.
 
 ## 16. Template files
 
@@ -253,7 +264,7 @@ The template directory contains:
 - `.gitignore`
 - `README.md`
 
-`bot.py` is the starter bot. `requirements.txt` pins the library. `.env.example` is only a placeholder template. `.gitignore` protects local secrets and runtime files. The template README explains safe local setup.
+`bot.py` is the starter bot. `requirements.txt` sets the library's version range. `.env.example` is only a placeholder template. `.gitignore` protects local secrets and runtime files. The template README explains safe local setup.
 
 ## 17. How `bot.py` works
 
@@ -286,6 +297,8 @@ set +a
 
 The token is never printed.
 
+Because the shell reads `.env`, treat it like a script: keep only `KEY=value` lines you wrote yourself.
+
 ## 19. Telegram API `getMe` check
 
 `getMe` confirms that the token belongs to a valid bot.
@@ -302,7 +315,19 @@ The helper does not print the full API URL.
 
 ## 20. runit service model
 
-The runit service starts only after the gate passes.
+The runit service is registered only after the gate passes.
+
+Registering is not starting. `termux-services` starts its service daemon from a new Termux session, so
+right after `pkg install termux-services` nothing is running yet. If the daemon is already running, the
+bootstrap starts the service and checks it. Otherwise open a new Termux session, then:
+
+```bash
+sv-enable telegram-telegram-bot
+sv status telegram-telegram-bot
+```
+
+The real acceptance test is a private `/ping` to your bot: it should answer `pong`. `getMe` only proves
+the token.
 
 The service runs:
 
@@ -343,16 +368,21 @@ It must not include `BOT_TOKEN`.
 
 ## 23. Backups
 
-`bot-backup.sh` creates a timestamped archive under `/sdcard/TermuxBackups` by default.
+`bot-backup.sh` creates a timestamped archive under `~/telegram-bot-backups` by default. Only Termux can
+read that folder. Shared storage works too (`--backup-dir /sdcard/TermuxBackups` after
+`termux-setup-storage`), but other apps with storage access can read it there.
 
-It excludes:
+It leaves out exactly these:
 
 - `.env`
-- venv
-- logs
-- caches
-- bytecode
-- local backup folders
+- `venv`
+- `logs`
+- `__pycache__`, `*.pyc`, `*.pyo`
+- `build`, `dist`
+- `.telegram-kit-backups`
+
+Everything else in the bot folder goes in, including databases or session files your bot creates. Look
+through an archive with `tar -tzf FILE` before you share or upload it.
 
 `.env.example` is allowed because it contains only placeholder structure.
 
@@ -418,7 +448,7 @@ Recent logs do not prove the bot is healthy. Restart loops can also create fresh
 
 ### `bot-backup.sh`
 
-Creates a safe backup excluding secrets:
+Creates a backup that leaves out `.env`, venv, logs and caches:
 
 ```bash
 termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
@@ -426,7 +456,8 @@ termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
 
 ### `bot-update.sh`
 
-Updates template-managed files and reinstalls requirements in the venv:
+Updates template files you have not edited and reinstalls requirements in the venv. Edited `bot.py`,
+`requirements.txt` and `README.md` are kept unless you add `--replace-edited`:
 
 ```bash
 termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
@@ -440,11 +471,13 @@ termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --rest
 
 ## 26. What to do after installation
 
-Check service status:
+Check service status (open a new Termux session first if `termux-services` was just installed):
 
 ```bash
 sv status "$PREFIX/var/service/telegram-telegram-bot"
 ```
+
+Send `/ping` to your bot in a private chat. A `pong` reply means it works.
 
 Run health checks:
 

@@ -1,5 +1,15 @@
 # Telegram Bot Termux Kit Quick Reference
 
+## First time
+
+```bash
+pkg update
+pkg install git python nano
+cd ~
+git clone https://github.com/ApexAiOfficial/termux-telegram-bot.git
+cd ~/termux-telegram-bot
+```
+
 ## Dry run
 
 ```bash
@@ -85,8 +95,16 @@ termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
 
 ## Bot update
 
+Keeps your edited `bot.py`, `requirements.txt` and `README.md`:
+
 ```bash
 termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
+```
+
+Replace edited files with the template (backed up first):
+
+```bash
+termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --replace-edited
 ```
 
 ## Bot update with service restart
@@ -94,6 +112,17 @@ termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
 ```bash
 termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --restart-service
 ```
+
+## Start the service
+
+Open a new Termux session first if `termux-services` was just installed.
+
+```bash
+sv-enable telegram-telegram-bot
+sv status telegram-telegram-bot
+```
+
+Then send `/ping` to your bot in a private chat. It should answer `pong`.
 
 ## Service status
 
@@ -135,7 +164,7 @@ termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
 
 ## Token safety reminders
 
-Do not pass the token as a command argument. Do not print `.env`. Do not screenshot `.env`. Do not commit `.env`.
+Do not pass the token as a command argument. `.env` is read by the shell, so keep only `KEY=value` lines you wrote. Do not print `.env`. Do not screenshot `.env`. Do not commit `.env`.
 
 ## Android caveat
 

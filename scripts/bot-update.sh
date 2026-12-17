@@ -6,6 +6,7 @@ umask 077
 BOT_PATH="${BOT_PATH:-${HOME:-}/telegram-bot}"
 BOT_NAME="${BOT_NAME:-telegram-bot}"
 RESTART_SERVICE=0
+REPLACE_EDITED=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 KIT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 TEMPLATE_DIR="${KIT_DIR}/templates/python-telegram-bot"
@@ -14,6 +15,16 @@ SERVICE_ROOT="${TERMUX_PREFIX}/var/service"
 SERVICE_NAME=""
 BACKUP_DIR=""
 declare -a ROLLBACK_PAIRS=()
+
+# sha256 of every bot.py, requirements.txt and README.md this kit has shipped
+# (keep in step with telegram-bot-termux-bootstrap.sh). A deployed file that
+# matches one was never edited, so it is safe to replace.
+SHIPPED_TEMPLATE_HASHES=(
+  "bot.py:c08f04920fed3c8db7572afb2d09d2cc43e1be0da6d8625ada39fc87cb6713ff"
+  "bot.py:382b4c986c17961a9f01479e6916f39961c764306574232c9ecc10df73eabd24"
+  "requirements.txt:190e7af470c18d9f7ea55eb194b19bafdc9605b725eaad05dbbdee9226947527"
+  "README.md:bc48af8c651f17c78156ddbaeb60645029cdd8e8a87caa278c813a2fba2bed5b"
+)
 
 usage() {
   cat <<'USAGE'
@@ -25,10 +36,14 @@ Options:
   --bot-path PATH      Deployed bot directory. Default: ~/telegram-bot or BOT_PATH.
   --bot-name NAME      Logical bot/service name. Default: telegram-bot or BOT_NAME.
   --restart-service    Restart only the derived safe service after successful update.
+  --replace-edited     Replace bot.py, requirements.txt and README.md even if you
+                       edited them (each is backed up first). Without it, edited
+                       copies are kept and only unedited ones get the new template.
   --help               Show this help.
 
 Safety:
   .env is never overwritten.
+  An edited bot.py, requirements.txt or README.md is kept unless --replace-edited is given.
   .gitignore is append-only for required entries.
   Rollback is file restore only; not dependency uninstall, token revocation, or service removal.
 USAGE
@@ -45,6 +60,7 @@ parse_args() {
       --bot-path) [[ $# -ge 2 ]] || fail "--bot-path requires PATH"; BOT_PATH="$2"; shift 2 ;;
       --bot-name) [[ $# -ge 2 ]] || fail "--bot-name requires NAME"; BOT_NAME="$2"; shift 2 ;;
       --restart-service) RESTART_SERVICE=1; shift ;;
+      --replace-edited) REPLACE_EDITED=1; shift ;;
       --help|-h) usage; exit 0 ;;
       *) printf '[FAIL] Unknown option: %s\n' "$1" >&2; exit 2 ;;
     esac
@@ -116,6 +132,41 @@ copy_managed() {
   chmod "$mode" "$dest"
 }
 
+file_sha256() { sha256sum "$1" | awk '{print $1}'; }
+
+is_shipped_template() {
+  local name="$1" file="$2" hash entry
+  hash="$(file_sha256 "$file")"
+  for entry in "${SHIPPED_TEMPLATE_HASHES[@]}"; do
+    if [[ "$entry" == "${name}:${hash}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Files people are expected to edit. Unedited (or missing) files get the new
+# template; an edited file is kept unless --replace-edited is given.
+copy_user_file() {
+  local src="$1" dest="$2" mode="$3" name
+  name="$(basename "$dest")"
+  if [[ ! -f "$dest" ]]; then
+    copy_managed "$src" "$dest" "$mode"
+    return 0
+  fi
+  if [[ "$(file_sha256 "$src")" == "$(file_sha256 "$dest")" ]]; then
+    return 0
+  fi
+  if ! is_shipped_template "$name" "$dest"; then
+    if [[ "$REPLACE_EDITED" -eq 0 ]]; then
+      warn "Kept your edited ${name}. The new template is ${src}; rerun with --replace-edited to replace it (your copy is backed up first)."
+      return 0
+    fi
+    info "Replacing your edited ${name} (--replace-edited). Backup: ${BACKUP_DIR}"
+  fi
+  copy_managed "$src" "$dest" "$mode"
+}
+
 append_gitignore() {
   local file="${BOT_PATH}/.gitignore"
   backup_for_rollback "$file"
@@ -136,9 +187,9 @@ main(){
 
   [[ -f "${BOT_PATH}/.env" ]] && pass ".env exists and will be preserved." || warn ".env missing; update can continue but bot cannot run until configured."
 
-  copy_managed "${TEMPLATE_DIR}/bot.py" "${BOT_PATH}/bot.py" 700
-  copy_managed "${TEMPLATE_DIR}/requirements.txt" "${BOT_PATH}/requirements.txt" 600
-  copy_managed "${TEMPLATE_DIR}/README.md" "${BOT_PATH}/README.md" 600
+  copy_user_file "${TEMPLATE_DIR}/bot.py" "${BOT_PATH}/bot.py" 700
+  copy_user_file "${TEMPLATE_DIR}/requirements.txt" "${BOT_PATH}/requirements.txt" 600
+  copy_user_file "${TEMPLATE_DIR}/README.md" "${BOT_PATH}/README.md" 600
   copy_managed "${TEMPLATE_DIR}/.env.example" "${BOT_PATH}/.env.example" 600
   append_gitignore
 
