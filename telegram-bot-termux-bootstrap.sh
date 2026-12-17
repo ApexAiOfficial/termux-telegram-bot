@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Telegram Bot Termux Kit bootstrap.
 # Single-bot, polling-first, service-gated deployment.
-# AICR hardening note: this script runs under bash, while generated runit scripts use
+# Note: this script runs under bash, while generated runit scripts use
 # Termux's absolute POSIX sh path because runit executes those files directly.
 
 set -Eeuo pipefail
@@ -15,11 +15,25 @@ BOT_NAME="${BOT_NAME:-telegram-bot}"
 HTTP_TIMEOUT="${HTTP_TIMEOUT:-8}"
 MINIMAL=0
 DRY_RUN=0
+REPLACE_EDITED=0
+PYTHON_BIN=""
 
 TERMUX_HOME="${HOME:-}"
 TERMUX_PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TEMPLATE_DIR="${KIT_DIR}/templates/python-telegram-bot"
+KIT_VERSION="$(cat "${KIT_DIR}/VERSION" 2>/dev/null || printf 'unknown')"
+
+# sha256 of every bot.py, requirements.txt and README.md this kit has shipped.
+# A deployed file that matches one of these was never edited, so it is safe to
+# replace with the current template. Add the old hashes here when a template
+# file changes in a release.
+SHIPPED_TEMPLATE_HASHES=(
+  "bot.py:c08f04920fed3c8db7572afb2d09d2cc43e1be0da6d8625ada39fc87cb6713ff"
+  "bot.py:382b4c986c17961a9f01479e6916f39961c764306574232c9ecc10df73eabd24"
+  "requirements.txt:190e7af470c18d9f7ea55eb194b19bafdc9605b725eaad05dbbdee9226947527"
+  "README.md:bc48af8c651f17c78156ddbaeb60645029cdd8e8a87caa278c813a2fba2bed5b"
+)
 
 STATE_DIR="${TERMUX_HOME}/.termux-kit"
 STATE_FILE="${STATE_DIR}/telegram-bot-termux-state.json"
@@ -41,7 +55,6 @@ declare -a WARNINGS=()
 declare -a ROLLBACK_PAIRS=()
 declare -a CLEANUP_FILES=()
 
-# AICR: Implements the usage step with explicit side effects and failure handling for the bootstrap flow.
 usage() {
   cat <<USAGE
 Telegram Bot Termux Kit Bootstrap
@@ -53,9 +66,15 @@ Options:
   --bot-path PATH   Deployed bot directory. Default: ~/telegram-bot or BOT_PATH.
   --bot-name NAME   Logical bot/service name. Default: telegram-bot or BOT_NAME.
   --minimal         Install/deploy only the required Python bot foundation.
+  --replace-edited  Replace bot.py, requirements.txt and README.md even if you edited
+                    them. Without this flag your edited copies are kept. A backup of
+                    each replaced file goes to BOT_PATH/.telegram-kit-backups first.
   --dry-run         Validate and print the plan. Writes no files, installs no packages,
                     creates no venv, performs no Telegram API call, and creates no service.
   --help            Show this help text.
+
+Before the first run:
+  pkg install git python nano   (this script needs Python before it can start)
 
 Environment variables:
   BOT_PATH          Deployed bot directory when --bot-path is not used.
@@ -69,11 +88,19 @@ Token handling rules:
   - BOT_TOKEN is never accepted as a command-line argument.
   - BOT_TOKEN is not written to state JSON.
   - Token-handling code disables shell xtrace before reading .env.
+  - .env is read by the shell, so treat it like a script: keep only KEY=value
+    lines you wrote yourself.
 
 API and service gate:
   Service registration occurs only after packages, template deployment, venv creation,
   requirement installation, operator-created .env validation, and Telegram getMe success.
   Missing .env is a normal pre-configuration state; no crash-loop service is created.
+
+Starting the service:
+  The termux-services daemon starts with a new Termux session. If it is already
+  running, this script starts the bot service and checks it. If you installed
+  termux-services just now, open a new Termux session; the service starts then.
+  The real test is a private /ping to your bot: getMe only proves the token.
 
 Rollback scope:
   On ERR/INT, this script attempts file-level rollback for files it backed up in this run.
@@ -105,7 +132,7 @@ fail() {
   exit 1
 }
 
-# AICR: Parses supported CLI flags and exits 2 on unknown/invalid options without mutating state.
+# Parses supported CLI flags and exits 2 on unknown/invalid options without mutating state.
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -121,6 +148,10 @@ parse_args() {
         ;;
       --minimal)
         MINIMAL=1
+        shift
+        ;;
+      --replace-edited)
+        REPLACE_EDITED=1
         shift
         ;;
       --dry-run)
@@ -150,7 +181,6 @@ require_termux_for_real_run() {
   fi
 }
 
-# AICR: Implements the is_integer step with explicit side effects and failure handling for the bootstrap flow.
 is_integer() { [[ "$1" =~ ^[0-9]+$ ]]; }
 
 validate_timeout() {
@@ -173,7 +203,16 @@ expand_path() {
   esac
 }
 
-# AICR: Implements the normalize_path_for_validation step with explicit side effects and failure handling for the bootstrap flow.
+# Path checks run before any package is installed, and they use Python, so a
+# fresh Termux needs `pkg install python` before the first run.
+find_python() {
+  PYTHON_BIN="$(command -v python || command -v python3 || true)"
+  if [[ -z "$PYTHON_BIN" ]]; then
+    printf '[FAIL] Python is not installed yet. Run this first:\n  pkg install git python nano\nThen run the bootstrap again.\n' >&2
+    exit 1
+  fi
+}
+
 normalize_path_for_validation() {
   local raw="$1"
   local expanded
@@ -181,13 +220,13 @@ normalize_path_for_validation() {
   if [[ "$expanded" != /* ]]; then
     expanded="${PWD}/${expanded}"
   fi
-  python - "$expanded" <<'PYTERMUX'
+  "$PYTHON_BIN" - "$expanded" <<'PYTERMUX'
 import os, sys
 print(os.path.normpath(sys.argv[1]))
 PYTERMUX
 }
 
-# AICR: Restricts the logical bot/service name to a conservative runit-safe pattern.
+# Restricts the logical bot/service name to a conservative runit-safe pattern.
 validate_bot_name() {
   if [[ -z "$BOT_NAME" ]]; then
     printf '[FAIL] BOT_NAME cannot be empty.\n' >&2
@@ -200,7 +239,7 @@ validate_bot_name() {
   SERVICE_NAME="telegram-${BOT_NAME}"
 }
 
-# AICR: Rejects dangerous or shared-storage bot paths before any bot files or services are created.
+# Rejects dangerous or shared-storage bot paths before any bot files or services are created.
 validate_bot_path() {
   if [[ -z "$BOT_PATH" ]]; then
     printf '[FAIL] BOT_PATH cannot be empty.\n' >&2
@@ -241,10 +280,9 @@ validate_config() {
   validate_bot_path
 }
 
-# AICR: Implements the bool_word step with explicit side effects and failure handling for the bootstrap flow.
 bool_word() { if [[ "$1" -eq 1 ]]; then printf 'yes'; else printf 'no'; fi; }
 
-# AICR: Prints the planned actions without installing packages, writing files, creating services, or calling APIs.
+# Prints the planned actions without installing packages, writing files, creating services, or calling APIs.
 print_dry_run() {
   cat <<PLAN
 [DRY-RUN] Telegram Bot Termux Kit bootstrap plan
@@ -261,10 +299,12 @@ Resolved configuration:
   SERVICE_NAME=${SERVICE_NAME}
   HTTP_TIMEOUT=${HTTP_TIMEOUT}
   minimal_mode=$(bool_word "$MINIMAL")
+  replace_edited=$(bool_word "$REPLACE_EDITED")
 
 Planned actions for a real run:
   1. Install required Python bot packages only.
-  2. Copy template files from ${TEMPLATE_DIR}.
+  2. Copy template files from ${TEMPLATE_DIR}. An edited bot.py,
+     requirements.txt or README.md is kept unless --replace-edited is given.
   3. Preserve operator-created .env if it exists.
   4. Create venv under BOT_PATH/venv.
   5. Install requirements from BOT_PATH/requirements.txt.
@@ -272,7 +312,8 @@ Planned actions for a real run:
   7. Validate BOT_TOKEN without printing it.
   8. Perform Telegram getMe connectivity check.
   9. Register runit service only after getMe succeeds.
-  10. Write state JSON without secrets.
+  10. Start the service if the termux-services daemon is running, then check it.
+  11. Write state JSON without secrets.
 
 Operator-created .env:
   The bootstrap does not create .env automatically. After template deployment,
@@ -294,7 +335,7 @@ init_logging() {
   chmod 600 "$BOOTSTRAP_LOG_FILE"
 }
 
-# AICR: Backs up managed files while intentionally skipping .env so secrets are never copied by the bootstrap.
+# Backs up managed files while intentionally skipping .env so secrets are never copied by the bootstrap.
 backup_file_without_env() {
   local target="$1"
   [[ "$(basename "$target")" == ".env" ]] && return 0
@@ -325,7 +366,7 @@ cleanup_temp_files() {
   done
 }
 
-# AICR: Restores files recorded during this run only; it does not uninstall packages or remove services.
+# Restores files recorded during this run only; it does not uninstall packages or remove services.
 rollback_files() {
   [[ "${#ROLLBACK_PAIRS[@]}" -gt 0 ]] || return 0
   log_line "[WARN] Attempting file-level rollback for files touched in this run."
@@ -342,7 +383,7 @@ rollback_files() {
   done
 }
 
-# AICR: ERR/INT trap handler; runs rollback then tmpfile cleanup before exiting with the original exit code.
+# ERR/INT trap handler; runs rollback then tmpfile cleanup before exiting with the original exit code.
 on_error() {
   local exit_code=$?
   log_line "[FAIL] Bootstrap failed or was interrupted with exit code ${exit_code}."
@@ -352,7 +393,7 @@ on_error() {
   exit "$exit_code"
 }
 
-# AICR: Installs the required Termux packages and keeps component installs aligned with selected flags.
+# Installs the required Termux packages and keeps component installs aligned with selected flags.
 install_packages() {
   info "Running package update."
   pkg update -y
@@ -365,7 +406,7 @@ install_packages() {
   ok "Required Telegram bot packages installed."
 }
 
-# AICR: Copies a managed template file through a registered temp file while preserving .env separately.
+# Copies a managed template file through a registered temp file while preserving .env separately.
 write_file_managed() {
   local source="$1" target="$2" mode="$3"
   mkdir -p "$(dirname "$target")"
@@ -378,7 +419,44 @@ write_file_managed() {
   mv "$tmp" "$target"
 }
 
-# AICR: Appends required secret/runtime ignore entries without deleting operator-added lines.
+file_sha256() { sha256sum "$1" | awk '{print $1}'; }
+
+is_shipped_template() {
+  local name="$1" file="$2" hash entry
+  hash="$(file_sha256 "$file")"
+  for entry in "${SHIPPED_TEMPLATE_HASHES[@]}"; do
+    if [[ "$entry" == "${name}:${hash}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Files people are expected to edit (bot.py, requirements.txt, README.md).
+# A missing file, or one that still matches a template this kit shipped, gets
+# the current template. An edited file is kept unless --replace-edited is given.
+deploy_user_file() {
+  local source="$1" target="$2" mode="$3" name
+  name="$(basename "$target")"
+  if [[ ! -f "$target" ]]; then
+    write_file_managed "$source" "$target" "$mode"
+    return 0
+  fi
+  if [[ "$(file_sha256 "$source")" == "$(file_sha256 "$target")" ]]; then
+    chmod "$mode" "$target"
+    return 0
+  fi
+  if ! is_shipped_template "$name" "$target"; then
+    if [[ "$REPLACE_EDITED" -eq 0 ]]; then
+      warn "Kept your edited ${name}. The new template is ${source}; rerun with --replace-edited to replace it (your copy is backed up first)."
+      return 0
+    fi
+    info "Replacing your edited ${name} (--replace-edited). Backup: ${BACKUP_ROOT}"
+  fi
+  write_file_managed "$source" "$target" "$mode"
+}
+
+# Appends required secret/runtime ignore entries without deleting operator-added lines.
 append_gitignore_entries() {
   local gitignore_file="${BOT_PATH}/.gitignore"
   local -a required_entries=(".env" "venv/" "__pycache__/" "*.pyc" "*.pyo" "logs/*.log")
@@ -394,21 +472,21 @@ append_gitignore_entries() {
   done
 }
 
-# AICR: Deploys the Python bot template to BOT_PATH without creating or overwriting the operator .env.
+# Deploys the Python bot template to BOT_PATH without creating or overwriting the operator .env.
 deploy_template() {
   [[ -d "$TEMPLATE_DIR" ]] || fail "Template directory missing: ${TEMPLATE_DIR}"
   mkdir -p "$BOT_PATH" "$BACKUP_ROOT"
   chmod 700 "$BOT_PATH"
-  write_file_managed "${TEMPLATE_DIR}/bot.py" "${BOT_PATH}/bot.py" 700
-  write_file_managed "${TEMPLATE_DIR}/requirements.txt" "${BOT_PATH}/requirements.txt" 600
+  deploy_user_file "${TEMPLATE_DIR}/bot.py" "${BOT_PATH}/bot.py" 700
+  deploy_user_file "${TEMPLATE_DIR}/requirements.txt" "${BOT_PATH}/requirements.txt" 600
   write_file_managed "${TEMPLATE_DIR}/.env.example" "${BOT_PATH}/.env.example" 600
-  write_file_managed "${TEMPLATE_DIR}/README.md" "${BOT_PATH}/README.md" 600
+  deploy_user_file "${TEMPLATE_DIR}/README.md" "${BOT_PATH}/README.md" 600
   append_gitignore_entries
   TEMPLATE_STATUS="deployed"
   ok "Template deployed to BOT_PATH without creating or overwriting .env."
 }
 
-# AICR: Creates the Python venv, upgrades pip, and installs requirements; pip failure exits before service registration.
+# Creates the Python venv, upgrades pip, and installs requirements; pip failure exits before service registration.
 create_venv_and_install_requirements() {
   python -m venv "${BOT_PATH}/venv"
   PYTHON_VERSION="$("${BOT_PATH}/venv/bin/python" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))')"
@@ -418,7 +496,7 @@ create_venv_and_install_requirements() {
   ok "Virtual environment created and requirements installed."
 }
 
-# AICR: Treats missing .env as pre-configuration and stops before API/service registration.
+# Treats missing .env as pre-configuration and stops before API/service registration.
 ensure_env_file_exists_and_private() {
   local env_file="${BOT_PATH}/.env"
   if [[ ! -f "$env_file" ]]; then
@@ -439,7 +517,7 @@ NEXT
   chmod 600 "$env_file"
 }
 
-# AICR: Sources .env with xtrace disabled and validates BOT_TOKEN without printing or logging it.
+# Sources .env with xtrace disabled and validates BOT_TOKEN without printing or logging it.
 validate_env_token_safely() {
   { set +x; } 2>/dev/null || true
   local env_file="${BOT_PATH}/.env"
@@ -458,7 +536,7 @@ validate_env_token_safely() {
   fi
 }
 
-# AICR: Performs the token-safe Telegram getMe gate before any runit service can be registered.
+# Performs the token-safe Telegram getMe gate before any runit service can be registered.
 telegram_getme_check() {
   { set +x; } 2>/dev/null || true
   local token="${BOT_TOKEN:?}"
@@ -502,11 +580,14 @@ FAILMSG
   ok "Telegram API getMe check passed."
 }
 
-# AICR: Creates runit service/log scripts only after API_STATUS confirms getMe success.
+# Creates runit service/log scripts only after API_STATUS confirms getMe success.
 create_service_after_gate() {
   [[ "$API_STATUS" == "passed" ]] || fail "Internal gate violation: service creation attempted before API success."
   mkdir -p "$SERVICE_DIR/log" "$SERVICE_LOG_DIR"
   chmod 700 "$SERVICE_LOG_DIR"
+  # A "down" file keeps runsvdir from starting a half-written service.
+  # start_service removes it once both run scripts are in place.
+  : > "${SERVICE_DIR}/down"
   local run_file="${SERVICE_DIR}/run" log_run_file="${SERVICE_DIR}/log/run"
   backup_file_without_env "$run_file"
   cat > "$run_file" <<RUN
@@ -540,6 +621,45 @@ LOGRUN
   ok "runit service registered after successful API gate: ${SERVICE_NAME}"
 }
 
+service_daemon_running() {
+  local pidfile="${TERMUX_PREFIX}/var/run/service-daemon.pid" pid
+  [[ -f "$pidfile" ]] || return 1
+  pid="$(cat "$pidfile" 2>/dev/null || true)"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null
+}
+
+# Enables the service the way sv-enable does (no "down" file, then sv up).
+# termux-services starts its daemon (runsvdir) from a new Termux session, so
+# right after `pkg install termux-services` there is nothing to start it yet.
+start_service() {
+  rm -f "${SERVICE_DIR}/down"
+  SERVICE_STATUS="enabled"
+  if ! service_daemon_running; then
+    warn "The termux-services daemon is not running in this session yet. Open a new Termux session; the bot service starts on its own there."
+    return 0
+  fi
+  # runsvdir looks for new service folders every few seconds.
+  local _
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if sv status "$SERVICE_DIR" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+  if ! sv up "$SERVICE_DIR" >/dev/null 2>&1; then
+    warn "Could not start the service yet. Open a new Termux session, then run: sv up ${SERVICE_NAME}"
+    return 0
+  fi
+  sleep 3
+  if sv status "$SERVICE_DIR" 2>/dev/null | grep -q '^run:'; then
+    SERVICE_STATUS="running"
+    ok "runit reports the bot service running: ${SERVICE_NAME}"
+  else
+    warn "runit does not report the service running yet. Check: sv status ${SERVICE_NAME}, and the log in ${SERVICE_LOG_DIR}/current"
+  fi
+}
+
 json_escape() {
   local input="$1"
   input="${input//\\/\\\\}"
@@ -550,7 +670,7 @@ json_escape() {
   printf '%s' "$input"
 }
 
-# AICR: Serializes shell arrays into JSON string arrays for state output.
+# Serializes shell arrays into JSON string arrays for state output.
 json_array() {
   local -n arr_ref=$1
   local first=1 item
@@ -563,14 +683,14 @@ json_array() {
   printf ']'
 }
 
-# AICR: Writes parseable state JSON through a temporary file and excludes secrets by design.
+# Writes parseable state JSON through a temporary file and excludes secrets by design.
 write_state_json() {
   mkdir -p "$STATE_DIR"
   local tmp="${STATE_FILE}.tmp"
   {
     printf '{\n'
     printf '  "kit": "termux-telegram-bot",\n'
-    printf '  "version": "1.0.0",\n'
+    printf '  "version": "%s",\n' "$(json_escape "$KIT_VERSION")"
     printf '  "bot_path": "%s",\n' "$(json_escape "$BOT_PATH")"
     printf '  "bot_name": "%s",\n' "$(json_escape "$BOT_NAME")"
     printf '  "service_name": "%s",\n' "$(json_escape "$SERVICE_NAME")"
@@ -591,7 +711,7 @@ write_state_json() {
   ok "State JSON written without secrets: ${STATE_FILE}"
 }
 
-# AICR: Prints beginner-safe next steps and Android/Termux caveats without claiming uptime guarantees.
+# Prints beginner-safe next steps and Android/Termux caveats without claiming uptime guarantees.
 final_summary() {
   cat <<SUMMARY | tee -a "$BOOTSTRAP_LOG_FILE"
 
@@ -604,11 +724,18 @@ BOT_NAME:     ${BOT_NAME}
 Service name: ${SERVICE_NAME}
 State file:   ${STATE_FILE}
 Log path:     ${SERVICE_LOG_DIR}
+Service:      ${SERVICE_STATUS}
 
-Next safe commands:
-  sv status "${SERVICE_DIR}"
-  tail -f "${SERVICE_LOG_DIR}/current"
-  python -m json.tool "${STATE_FILE}"
+Next steps:
+  1. If the service is not running yet (for example, termux-services was
+     installed just now), open a new Termux session. The service daemon
+     starts there, and so does your bot service.
+  2. Check it:            sv status ${SERVICE_NAME}
+     If it says "down":   sv-enable ${SERVICE_NAME}
+  3. Open your bot in Telegram, in a private chat, and send /ping.
+     A "pong" reply is the real test. getMe only proved the token works.
+  4. Watch the log:       tail -f "${SERVICE_LOG_DIR}/current"
+  5. After editing bot.py, restart it:   sv restart ${SERVICE_NAME}
 
 Android/Termux caveat:
   Termux is not a VPS. Android can kill background apps. Termux:Boot can help
@@ -616,9 +743,10 @@ Android/Termux caveat:
 SUMMARY
 }
 
-# AICR: Coordinates validation, dry-run exit, real-run setup, traps, provisioning steps, and final summary.
+# Coordinates validation, dry-run exit, real-run setup, traps, provisioning steps, and final summary.
 main() {
   parse_args "$@"
+  find_python
   validate_config
   if [[ "$DRY_RUN" -eq 1 ]]; then
     print_dry_run
@@ -636,6 +764,7 @@ main() {
   validate_env_token_safely
   telegram_getme_check
   create_service_after_gate
+  start_service
   write_state_json
   final_summary
 }

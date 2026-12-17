@@ -123,6 +123,22 @@ check_getme_if_possible() {
   fi
 }
 
+# Checks what pip actually installed in the venv, not the text of
+# requirements.txt: the template allows any python-telegram-bot 22.x.
+check_installed_ptb() {
+  local py="${BOT_PATH}/venv/bin/python" version
+  [[ -x "$py" ]] || return 0
+  if ! version="$("$py" -c 'import importlib.metadata as m; print(m.version("python-telegram-bot"))' 2>/dev/null)"; then
+    fail_check "python-telegram-bot is not installed in the venv. Run scripts/bot-update.sh or the bootstrap again."
+    return
+  fi
+  if [[ "$version" =~ ^22\. ]]; then
+    pass "python-telegram-bot ${version} is installed (the template expects 22.x)."
+  else
+    fail_check "python-telegram-bot ${version} is installed; the template bot.py is written for 22.x."
+  fi
+}
+
 check_log_freshness() {
   local log_file="${BOT_PATH}/logs/${SERVICE_NAME}/current"
   if [[ ! -f "$log_file" ]]; then
@@ -154,14 +170,11 @@ main(){
   [[ -f "${BOT_PATH}/bot.py" ]] && pass "bot.py exists." || fail_check "bot.py missing."
   [[ -x "${BOT_PATH}/venv/bin/python" ]] && pass "venv Python exists." || fail_check "venv Python missing."
   if [[ -f "${BOT_PATH}/requirements.txt" ]]; then
-    if grep -qx 'python-telegram-bot>=22.0,<23.0' "${BOT_PATH}/requirements.txt"; then
-      pass "requirements.txt contains python-telegram-bot>=22.0,<23.0."
-    else
-      fail_check "requirements.txt does not contain the required python-telegram-bot pin."
-    fi
+    pass "requirements.txt exists."
   else
     fail_check "requirements.txt missing."
   fi
+  check_installed_ptb
 
   validate_env_safely
   check_getme_if_possible

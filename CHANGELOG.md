@@ -1,10 +1,18 @@
 # Changelog
 
-## Unreleased
+## v1.0.1 — 2026-12-17
 
 ### Fixed
 
-- The bot template no longer writes the bot token to the service logs. With the root logger at `INFO`, `httpx` logged every Bot API request URL, and those URLs contain the token. The template now sets the `httpx` logger to `WARNING`, as the python-telegram-bot examples do. Bots already installed from v1.0.0 get the fix by adding the same line to their `bot.py`.
+- The bot template no longer writes the bot token to the service logs. With the root logger at `INFO`, `httpx` logged every Bot API request URL, and those URLs contain the token. The template now sets the `httpx` logger to `WARNING`, as the python-telegram-bot examples do. Bots already installed from v1.0.0 get the fix by adding the same line to their `bot.py`, or from `bot-update.sh` if their `bot.py` is unedited.
+- The quickstart now starts from a fresh Termux: where to get Termux (F-Droid or GitHub, not mixed), `pkg install git python nano`, and where to clone the kit. The bootstrap checks Python before its path checks and says how to install it instead of failing on a missing `python`.
+- Registering the runit service didn't start it. The bootstrap now enables the service the way `sv-enable` does and starts it when the termux-services daemon is running. Otherwise it says to open a new Termux session (the daemon starts there). The docs end setup with `sv status` and a private `/ping`, since `getMe` only proves the token.
+- Rerunning the bootstrap or `bot-update.sh` overwrote an edited `bot.py`, `requirements.txt` or `README.md`. Both now keep edited files and only replace files that match a template the kit shipped. `--replace-edited` replaces them anyway, after a backup.
+- `requirements.txt` is a version range (`>=22.0,<23.0`), not a pin; the docs now say so. `bot-health.sh` checks the python-telegram-bot version installed in the venv instead of the text of `requirements.txt`.
+- `bot-backup.sh` wrote to shared storage by default and needed `/sdcard` even for a private folder. The default is now `~/telegram-bot-backups`; `/sdcard` is only needed when you pick shared storage, and the script warns that other apps can read it there. It refuses a backup folder inside the bot folder and sets the archive to mode 600. The docs list exactly what a backup leaves out and say to look through an archive before sharing it.
+- The docs say `.env` is read by the shell, so it should hold only `KEY=value` lines you wrote.
+- Review-annotation comments (`# AICR:`) are gone from the bootstrap; the useful ones are plain comments now.
+- The state JSON takes its version from `VERSION` instead of a hardcoded `1.0.0`.
 
 ## Telegram Bot Termux Kit v1.0.0 — 2026-05-20
 

@@ -104,13 +104,13 @@ python -m pip --version
 
 ## 10. Requirements mismatch
 
-The required dependency line is:
+The template's dependency line is a range:
 
 ```text
 python-telegram-bot>=22.0,<23.0
 ```
 
-If it changed unexpectedly, restore from the template or run the update helper.
+`bot-health.sh` checks the version installed in the venv. If it is not 22.x, reinstall with the update helper. If you edited `requirements.txt`, the helper keeps your copy; add `--replace-edited` to get the template back (your copy is backed up first).
 
 ## 11. Missing `.env`
 
@@ -205,7 +205,15 @@ bash telegram-bot-termux-bootstrap.sh
 
 ## 20. runit service not starting
 
-Check service status:
+`termux-services` starts its service daemon from a new Termux session. If it was installed in this
+session, open a new session first. Then enable and check the service:
+
+```bash
+sv-enable telegram-telegram-bot
+sv status telegram-telegram-bot
+```
+
+Check service status by path:
 
 ```bash
 sv status "$PREFIX/var/service/telegram-telegram-bot"
@@ -280,7 +288,8 @@ Use health checks and service status together.
 
 ## 27. Backup fails because `/sdcard` is unavailable
 
-Run:
+This only matters if you chose shared storage with `--backup-dir`. The default, `~/telegram-bot-backups`,
+needs no storage permission. For shared storage, run:
 
 ```bash
 termux-setup-storage
@@ -289,9 +298,9 @@ ls -lah /sdcard
 
 Then rerun backup.
 
-## 28. Backup archive secret exclusion
+## 28. What a backup leaves out
 
-Backups exclude `.env`, venv, logs, caches, bytecode, and local backup folders.
+Backups leave out `.env`, venv, logs, `__pycache__`, `*.pyc`, `*.pyo`, `build`, `dist`, and `.telegram-kit-backups`. Everything else in the bot folder goes in. Check an archive with `tar -tzf FILE` before you share it.
 
 Run:
 

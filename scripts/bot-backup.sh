@@ -5,22 +5,26 @@ umask 077
 
 BOT_PATH="${BOT_PATH:-${HOME:-}/telegram-bot}"
 BOT_NAME="${BOT_NAME:-telegram-bot}"
-BACKUP_DIR="${BACKUP_DIR:-/sdcard/TermuxBackups}"
+BACKUP_DIR="${BACKUP_DIR:-${HOME:-}/telegram-bot-backups}"
 
 usage() {
   cat <<'USAGE'
 bot-backup.sh
 
-Creates a timestamped bot backup archive excluding secrets and runtime caches.
+Creates a timestamped archive of the bot folder.
 
 Options:
   --bot-path PATH   Deployed bot directory. Default: ~/telegram-bot or BOT_PATH.
   --bot-name NAME   Logical bot/service name. Default: telegram-bot or BOT_NAME.
-  --backup-dir DIR  Backup directory. Default: /sdcard/TermuxBackups.
+  --backup-dir DIR  Backup directory. Default: ~/telegram-bot-backups (private to Termux).
+                    Shared storage such as /sdcard/TermuxBackups works too, after
+                    termux-setup-storage, but other apps with storage access can read it.
   --help            Show this help.
 
-This creates a backup only. Restore is manual and documented later.
-.env is excluded. .env.example is allowed.
+Left out of the archive: .env, venv, logs, __pycache__, *.pyc, *.pyo, build,
+dist and .telegram-kit-backups. Everything else in the bot folder goes in,
+so look through an archive (tar -tzf FILE) before you share or upload it.
+This creates a backup only. Restore is manual.
 USAGE
 }
 
@@ -52,11 +56,26 @@ print(os.path.normpath(sys.argv[1]))
 PY
 }
 
+is_shared_storage() {
+  case "$1" in
+    /sdcard|/sdcard/*|/storage|/storage/*|*/storage/shared|*/storage/shared/*) return 0 ;;
+  esac
+  return 1
+}
+
 validate_common() {
   [[ "$BOT_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{1,62}$ ]] || fail "BOT_NAME must be service-safe."
   BOT_PATH="$(normalize_path "$BOT_PATH")"
   [[ -d "$BOT_PATH" ]] || fail "BOT_PATH does not exist: ${BOT_PATH}"
-  [[ -d /sdcard ]] || fail "/sdcard is not available. Run termux-setup-storage, then retry."
+  [[ -n "$BACKUP_DIR" ]] || fail "Backup directory cannot be empty."
+  BACKUP_DIR="$(normalize_path "$BACKUP_DIR")"
+  if [[ "$BACKUP_DIR" == "$BOT_PATH" || "$BACKUP_DIR" == "$BOT_PATH"/* ]]; then
+    fail "Backup directory must be outside the bot folder: ${BACKUP_DIR}"
+  fi
+  if is_shared_storage "$BACKUP_DIR"; then
+    [[ -d /sdcard ]] || fail "/sdcard is not available. Run termux-setup-storage, then retry."
+    warn "Writing to shared storage. Other apps with storage access can read this archive."
+  fi
   mkdir -p "$BACKUP_DIR"
   [[ -w "$BACKUP_DIR" ]] || fail "Backup directory is not writable: ${BACKUP_DIR}"
 }
@@ -85,7 +104,7 @@ main(){
   timestamp="$(date +%Y%m%d-%H%M%S)"
   backup_file="${BACKUP_DIR}/${BOT_NAME}-${timestamp}.tar.gz"
 
-  info "Creating backup without secrets."
+  info "Creating backup (leaves out .env, venv, logs, caches and kit backups)."
   tar \
     --exclude='./.env' \
     --exclude='./venv' \
@@ -106,9 +125,12 @@ main(){
     -C "$BOT_PATH" .
 
   archive_clean_check "$backup_file"
+  chmod 600 "$backup_file"
   pass "Backup created: ${backup_file}"
   info "Backup size: $(human_size "$backup_file")"
-  warn "Restore is manual and documented later. No restore script was created."
+  info "Only the files listed in --help are left out. Anything else in the bot folder (databases, session files, extra config) is in the archive."
+  info "Look through it before sharing: tar -tzf \"${backup_file}\""
+  warn "Restore is manual. No restore script was created."
 }
 
 main "$@"
