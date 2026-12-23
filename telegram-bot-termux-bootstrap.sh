@@ -226,6 +226,15 @@ print(os.path.normpath(sys.argv[1]))
 PYTERMUX
 }
 
+# Follows symlinks. Termux's own ~/storage/downloads, for example, points to
+# shared storage, which the written path alone doesn't show.
+resolve_path() {
+  "$PYTHON_BIN" - "$1" <<'PYTERMUX'
+import os, sys
+print(os.path.realpath(sys.argv[1]))
+PYTERMUX
+}
+
 # Restricts the logical bot/service name to a conservative runit-safe pattern.
 validate_bot_name() {
   if [[ -z "$BOT_NAME" ]]; then
@@ -246,25 +255,41 @@ validate_bot_path() {
     exit 1
   fi
 
-  BOT_PATH="$(normalize_path_for_validation "$BOT_PATH")"
+  # The path goes into the service script in single quotes.
+  if [[ "$BOT_PATH" == *"'"* || "$BOT_PATH" == *$'\n'* ]]; then
+    printf '[FAIL] BOT_PATH must not contain an apostrophe or a line break: %s\n' "$BOT_PATH" >&2
+    exit 1
+  fi
 
-  case "$BOT_PATH" in
-    /sdcard|/sdcard/*|/storage|/storage/*|*/storage/shared|*/storage/shared/*)
-      printf '[FAIL] BOT_PATH must not be under shared storage or /sdcard: %s\n' "$BOT_PATH" >&2
-      exit 1
-      ;;
-  esac
+  BOT_PATH="$(normalize_path_for_validation "$BOT_PATH")"
+  if [[ "$BOT_PATH" == *"'"* || "$BOT_PATH" == *$'\n'* ]]; then
+    printf '[FAIL] The full bot path must not contain an apostrophe or a line break: %s\n' "$BOT_PATH" >&2
+    exit 1
+  fi
+
+  local real_path real_kit candidate
+  real_path="$(resolve_path "$BOT_PATH")"
+  real_kit="$(resolve_path "$KIT_DIR")"
+
+  for candidate in "$BOT_PATH" "$real_path"; do
+    case "$candidate" in
+      /sdcard|/sdcard/*|/storage|/storage/*|*/storage/shared|*/storage/shared/*)
+        printf '[FAIL] BOT_PATH must not be under shared storage or /sdcard: %s\n' "$candidate" >&2
+        exit 1
+        ;;
+    esac
+  done
 
   local dangerous_roots=("/" "${TERMUX_HOME}" "${TERMUX_PREFIX}" "/data" "/data/data" "${KIT_DIR}")
   local root
   for root in "${dangerous_roots[@]}"; do
-    if [[ "$BOT_PATH" == "$root" ]]; then
+    if [[ "$BOT_PATH" == "$root" || "$real_path" == "$(resolve_path "$root")" ]]; then
       printf '[FAIL] BOT_PATH points to a dangerous root: %s\n' "$BOT_PATH" >&2
       exit 1
     fi
   done
 
-  if [[ "$BOT_PATH" == "${KIT_DIR}"/* ]]; then
+  if [[ "$BOT_PATH" == "${KIT_DIR}"/* || "$real_path" == "${real_kit}"/* ]]; then
     printf '[FAIL] BOT_PATH must not be inside the kit source directory: %s\n' "$BOT_PATH" >&2
     exit 1
   fi
@@ -630,6 +655,8 @@ service_daemon_running() {
 }
 
 # Enables the service the way sv-enable does (no "down" file, then sv up).
+# A bot that is already running is restarted, so it picks up a new token or
+# bot.py; "sv up" would leave the old process running.
 # termux-services starts its daemon (runsvdir) from a new Termux session, so
 # right after `pkg install termux-services` there is nothing to start it yet.
 start_service() {
@@ -647,8 +674,12 @@ start_service() {
     fi
     sleep 1
   done
-  if ! sv up "$SERVICE_DIR" >/dev/null 2>&1; then
-    warn "Could not start the service yet. Open a new Termux session, then run: sv up ${SERVICE_NAME}"
+  local action="up"
+  if [[ "$(sv status "$SERVICE_DIR" 2>/dev/null || true)" == run:* ]]; then
+    action="restart"
+  fi
+  if ! sv "$action" "$SERVICE_DIR" >/dev/null 2>&1; then
+    warn "Could not ${action} the service yet. Open a new Termux session, then run: sv ${action} ${SERVICE_NAME}"
     return 0
   fi
   sleep 3

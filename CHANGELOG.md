@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.0.2 — 2026-12-23
+
+### Fixed
+
+- `bot-backup.sh` no longer keeps a broken archive. It treated an archive it couldn't read back as one without `.env` and reported success. Now an archive that can't be read back, or that tar failed to write, is deleted and the script ends with an error.
+- The path checks follow symlinks. Termux's own `~/storage/downloads` points to shared storage, so a bot folder there was accepted and a backup there got no warning.
+- A bot path with an apostrophe is refused. It broke the generated service script.
+- Running the bootstrap again restarts a bot that is already running, so it picks up a new token or `bot.py`. Before, the old process kept running.
+- The README said no token ends up in a backup. What the script does is leave out `.env`, so a token you put in another file is still in the archive.
+
+### Not tested
+
+No Android device run. Checks were `bash -n`, shellcheck (no new findings), the backup script against broken archives and symlinked folders, and the service start against a stand-in for `sv`.
+
 ## v1.0.1 — 2026-12-17
 
 ### Fixed
