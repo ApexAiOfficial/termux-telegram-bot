@@ -56,6 +56,14 @@ print(os.path.normpath(sys.argv[1]))
 PY
 }
 
+# Follows symlinks: Termux's own ~/storage/downloads points to shared storage.
+resolve_path() {
+  python - "$1" <<'PY'
+import os, sys
+print(os.path.realpath(sys.argv[1]))
+PY
+}
+
 is_shared_storage() {
   case "$1" in
     /sdcard|/sdcard/*|/storage|/storage/*|*/storage/shared|*/storage/shared/*) return 0 ;;
@@ -69,10 +77,13 @@ validate_common() {
   [[ -d "$BOT_PATH" ]] || fail "BOT_PATH does not exist: ${BOT_PATH}"
   [[ -n "$BACKUP_DIR" ]] || fail "Backup directory cannot be empty."
   BACKUP_DIR="$(normalize_path "$BACKUP_DIR")"
-  if [[ "$BACKUP_DIR" == "$BOT_PATH" || "$BACKUP_DIR" == "$BOT_PATH"/* ]]; then
+  local real_bot real_backup
+  real_bot="$(resolve_path "$BOT_PATH")"
+  real_backup="$(resolve_path "$BACKUP_DIR")"
+  if [[ "$real_backup" == "$real_bot" || "$real_backup" == "$real_bot"/* ]]; then
     fail "Backup directory must be outside the bot folder: ${BACKUP_DIR}"
   fi
-  if is_shared_storage "$BACKUP_DIR"; then
+  if is_shared_storage "$BACKUP_DIR" || is_shared_storage "$real_backup"; then
     [[ -d /sdcard ]] || fail "/sdcard is not available. Run termux-setup-storage, then retry."
     warn "Writing to shared storage. Other apps with storage access can read this archive."
   fi
@@ -81,8 +92,13 @@ validate_common() {
 }
 
 archive_clean_check() {
-  local backup_file="$1"
-  if tar -tzf "$backup_file" | awk -F'/' '{print $NF}' | grep -x '\.env' >/dev/null; then
+  local backup_file="$1" listing
+  # An archive that can't be read back is deleted, not trusted.
+  if ! listing="$(tar -tzf "$backup_file")"; then
+    rm -f "$backup_file"
+    fail "Could not read back the new archive to check it, so it was deleted. Run the backup again."
+  fi
+  if grep -qE '(^|/)\.env$' <<<"$listing"; then
     rm -f "$backup_file"
     fail "Backup archive contained .env. Deleted unsafe archive."
   fi
@@ -105,7 +121,7 @@ main(){
   backup_file="${BACKUP_DIR}/${BOT_NAME}-${timestamp}.tar.gz"
 
   info "Creating backup (leaves out .env, venv, logs, caches and kit backups)."
-  tar \
+  if ! tar \
     --exclude='./.env' \
     --exclude='./venv' \
     --exclude='./venv/*' \
@@ -122,7 +138,10 @@ main(){
     --exclude='./dist' \
     --exclude='./dist/*' \
     -czf "$backup_file" \
-    -C "$BOT_PATH" .
+    -C "$BOT_PATH" .; then
+    rm -f "$backup_file"
+    fail "tar failed while creating the backup, so the partial archive was deleted. Run it again; if it keeps failing, stop the bot first (sv down telegram-${BOT_NAME})."
+  fi
 
   archive_clean_check "$backup_file"
   chmod 600 "$backup_file"

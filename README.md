@@ -158,7 +158,7 @@ Rules:
 - no token in command-line arguments
 - no token in logs
 - no token in state JSON
-- no token in backup archives
+- `.env`, where the token lives, is left out of backup archives
 - `.env` is ignored by `.gitignore`
 - `.env.example` is placeholder-only
 - scripts do not print the full Telegram API URL
