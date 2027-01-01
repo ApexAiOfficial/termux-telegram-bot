@@ -65,7 +65,8 @@ Usage:
 Options:
   --bot-path PATH   Deployed bot directory. Default: ~/telegram-bot or BOT_PATH.
   --bot-name NAME   Logical bot/service name. Default: telegram-bot or BOT_NAME.
-  --minimal         Install/deploy only the required Python bot foundation.
+  --minimal         Same as the default today: only what the bot needs is installed,
+                    with or without this option.
   --replace-edited  Replace bot.py, requirements.txt and README.md even if you edited
                     them. Without this flag your edited copies are kept. A backup of
                     each replaced file goes to BOT_PATH/.telegram-kit-backups first.
@@ -484,7 +485,7 @@ deploy_user_file() {
 # Appends required secret/runtime ignore entries without deleting operator-added lines.
 append_gitignore_entries() {
   local gitignore_file="${BOT_PATH}/.gitignore"
-  local -a required_entries=(".env" "venv/" "__pycache__/" "*.pyc" "*.pyo" "logs/*.log")
+  local -a required_entries=(".env" "venv/" "__pycache__/" "*.pyc" "*.pyo" "logs/")
   mkdir -p "$(dirname "$gitignore_file")"
   backup_file_without_env "$gitignore_file"
   touch "$gitignore_file"
@@ -495,6 +496,14 @@ append_gitignore_entries() {
       printf '%s\n' "$entry" >> "$gitignore_file"
     fi
   done
+}
+
+# A bot.py from v1.0.0 that was edited is kept, and it has no httpx line. httpx
+# then logs every request URL, and those URLs contain the bot token.
+warn_if_httpx_logs_token() {
+  if grep -q 'basicConfig' "${BOT_PATH}/bot.py" && ! grep -Eq "getLogger\\(['\"]httpx" "${BOT_PATH}/bot.py"; then
+    warn "Your bot.py does not quiet the httpx logger, so the bot token can end up in the service log. Add this line after logging.basicConfig(...):  logging.getLogger(\"httpx\").setLevel(logging.WARNING)"
+  fi
 }
 
 # Deploys the Python bot template to BOT_PATH without creating or overwriting the operator .env.
@@ -509,6 +518,7 @@ deploy_template() {
   append_gitignore_entries
   TEMPLATE_STATUS="deployed"
   ok "Template deployed to BOT_PATH without creating or overwriting .env."
+  warn_if_httpx_logs_token
 }
 
 # Creates the Python venv, upgrades pip, and installs requirements; pip failure exits before service registration.
@@ -545,11 +555,13 @@ NEXT
 # Sources .env with xtrace disabled and validates BOT_TOKEN without printing or logging it.
 validate_env_token_safely() {
   { set +x; } 2>/dev/null || true
-  local env_file="${BOT_PATH}/.env"
+  local env_file="${BOT_PATH}/.env" bot_name="$BOT_NAME"
   set -a
   # shellcheck disable=SC1090
   . "$env_file"
   set +a
+  # .env.example has a BOT_NAME line too. --bot-name decides.
+  BOT_NAME="$bot_name"
   if [[ -z "${BOT_TOKEN:-}" ]]; then
     fail ".env exists but BOT_TOKEN is empty or missing. No service was registered."
   fi
@@ -618,6 +630,8 @@ create_service_after_gate() {
   cat > "$run_file" <<RUN
 #!/data/data/com.termux/files/usr/bin/sh
 # Termux runit executes this file directly; the absolute POSIX sh path matches Termux's stable prefix.
+# Python logs to stderr; the log service only reads stdout.
+exec 2>&1
 set -eu
 BOT_PATH='${BOT_PATH}'
 ENV_FILE="\${BOT_PATH}/.env"
