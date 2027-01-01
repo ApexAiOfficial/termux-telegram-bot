@@ -21,9 +21,11 @@ Options:
                     termux-setup-storage, but other apps with storage access can read it.
   --help            Show this help.
 
-Left out of the archive: .env, venv, logs, __pycache__, *.pyc, *.pyo, build,
-dist and .telegram-kit-backups. Everything else in the bot folder goes in,
-so look through an archive (tar -tzf FILE) before you share or upload it.
+Left out of the archive: .env, __pycache__, *.pyc and *.pyo in any folder, and
+venv, logs, build, dist and .telegram-kit-backups at the top of the bot folder.
+Everything else in the bot folder goes in, so look through an archive
+(tar -tzf FILE) before you share or upload it.
+A file that ends in .partial is a backup that was broken off. Delete it.
 This creates a backup only. Restore is manual.
 USAGE
 }
@@ -119,16 +121,19 @@ main(){
   local timestamp backup_file
   timestamp="$(date +%Y%m%d-%H%M%S)"
   backup_file="${BACKUP_DIR}/${BOT_NAME}-${timestamp}.tar.gz"
+  # The archive gets its real name only when it is complete and checked. Not
+  # local: the EXIT trap also runs after this function has returned.
+  PARTIAL_FILE="${backup_file}.partial"
+  trap 'rm -f "$PARTIAL_FILE"' EXIT
 
   info "Creating backup (leaves out .env, venv, logs, caches and kit backups)."
   if ! tar \
-    --exclude='./.env' \
+    --exclude='.env' \
     --exclude='./venv' \
     --exclude='./venv/*' \
     --exclude='./logs' \
     --exclude='./logs/*' \
-    --exclude='./__pycache__' \
-    --exclude='./__pycache__/*' \
+    --exclude='__pycache__' \
     --exclude='./*.pyc' \
     --exclude='./*.pyo' \
     --exclude='./.telegram-kit-backups' \
@@ -137,14 +142,14 @@ main(){
     --exclude='./build/*' \
     --exclude='./dist' \
     --exclude='./dist/*' \
-    -czf "$backup_file" \
+    -czf "$PARTIAL_FILE" \
     -C "$BOT_PATH" .; then
-    rm -f "$backup_file"
     fail "tar failed while creating the backup, so the partial archive was deleted. Run it again; if it keeps failing, stop the bot first (sv down telegram-${BOT_NAME})."
   fi
 
-  archive_clean_check "$backup_file"
-  chmod 600 "$backup_file"
+  archive_clean_check "$PARTIAL_FILE"
+  chmod 600 "$PARTIAL_FILE"
+  mv "$PARTIAL_FILE" "$backup_file"
   pass "Backup created: ${backup_file}"
   info "Backup size: $(human_size "$backup_file")"
   info "Only the files listed in --help are left out. Anything else in the bot folder (databases, session files, extra config) is in the archive."

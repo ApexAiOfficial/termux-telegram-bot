@@ -2,6 +2,14 @@
 
 Use the section that matches the symptom. The goal is to fix the cause without exposing secrets.
 
+Run the bootstrap commands below from the kit folder. If you are somewhere else, go there first:
+
+```bash
+cd ~/termux-telegram-bot
+```
+
+If you chose your own `--bot-path` or `--bot-name`, give the same options every time you run the bootstrap or a helper script. Without them the defaults are used: `~/telegram-bot` and `telegram-bot`.
+
 ## 1. Bootstrap fails before writing files
 
 Run:
@@ -166,7 +174,7 @@ Do not paste the token into a command. Do not send it to anyone.
 Run:
 
 ```bash
-termux-telegram-bot/scripts/telegram-api-check.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/telegram-api-check.sh --bot-path "$HOME/telegram-bot"
 ```
 
 Likely causes:
@@ -230,34 +238,58 @@ sv status "$PREFIX/var/service/telegram-my-bot"
 Run health checks:
 
 ```bash
-termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
 ```
 
 Check whether `.env`, venv, requirements, service status, and API connectivity pass.
+
+Then read the last lines of the service log. A Python error there says why the bot stopped:
+
+```bash
+tail -n 50 ~/telegram-bot/logs/telegram-telegram-bot/current
+```
+
+If the log is empty and you installed the kit before v1.0.3, get the new version and run the bootstrap again. Older versions did not pass the bot's messages on to the log.
 
 ## 22. Bot does not respond
 
 Check:
 
 ```bash
-termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
-termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"
 ```
 
 A webhook conflict can prevent long polling from receiving updates. The delete helper clears webhook state.
 
 ## 23. Webhook conflict or long polling conflict
 
-Use the delete-only helper:
+The service log shows `Conflict`. Its text tells you which case it is.
+
+`terminated by other getUpdates request` means a second copy of the bot is running with the same token: on a computer, in another Termux session, or as a second service. Stop the other copy. If you changed `--bot-name`, the service with the old name is still on. Turn it off:
 
 ```bash
-termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"
+sv-disable telegram-telegram-bot
+```
+
+`terminated by setWebhook request` means that something set a webhook for this bot while it was polling: another program, a hosting service or a command with the same token. `can't use getUpdates method while webhook is active` means that this webhook is still set.
+
+Restart the bot. python-telegram-bot deletes the webhook when polling starts:
+
+```bash
+sv restart telegram-telegram-bot
+```
+
+If the message comes back, something sets the webhook again. Find that program and stop it. To delete the webhook without a restart, use the delete-only helper:
+
+```bash
+~/termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"
 ```
 
 Only drop pending updates when you explicitly accept losing queued updates:
 
 ```bash
-termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot" --drop-pending-updates
+~/termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot" --drop-pending-updates
 ```
 
 ## 24. Understanding `bot-status.sh`
@@ -265,7 +297,7 @@ termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-
 Run:
 
 ```bash
-termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
 ```
 
 It shows file presence, `.env` mode, service directory status, log metadata, and state JSON presence. It does not read token contents.
@@ -275,7 +307,7 @@ It shows file presence, `.env` mode, service directory status, log metadata, and
 Run:
 
 ```bash
-termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
 ```
 
 A healthy result requires required local files, private `.env`, valid-looking token, API connectivity, and service checks.
@@ -300,22 +332,24 @@ Then rerun backup.
 
 ## 28. What a backup leaves out
 
-Backups leave out `.env`, venv, logs, `__pycache__`, `*.pyc`, `*.pyo`, `build`, `dist`, and `.telegram-kit-backups`. Everything else in the bot folder goes in. Check an archive with `tar -tzf FILE` before you share it.
+Backups leave out `.env`, `__pycache__`, `*.pyc` and `*.pyo` in any folder, and `venv`, `logs`, `build`, `dist` and `.telegram-kit-backups` at the top of the bot folder. Everything else in the bot folder goes in. Check an archive with `tar -tzf FILE` before you share it.
 
 Run:
 
 ```bash
-termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
 ```
 
 The archive verification checks final path components so `.env.example` is permitted but `.env` is not.
+
+A file that ends in `.partial` is a backup that was broken off. Delete it and run the backup again.
 
 ## 29. Update fails
 
 Run:
 
 ```bash
-termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
 ```
 
 If it fails, read the error. Managed file rollback is attempted where safe.

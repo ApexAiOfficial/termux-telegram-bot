@@ -1,5 +1,32 @@
 # Changelog
 
+## v1.0.3 — 2027-01-01
+
+To update: `cd ~/termux-telegram-bot`, `git pull`, then run the bootstrap again. It writes the service again, which the log fix below needs.
+
+### Fixed
+
+- `telegram-api-check.sh` and `delete-webhook-helper.sh` ended with an error after a successful check, and left a temporary file with the bot token behind (readable only by Termux). `bot-health.sh` uses the first one, so it always reported a failure. If you ran them before, delete the leftover files: `grep -lF api.telegram.org "$TMPDIR"/tmp.* | xargs -r rm -f`
+- `bot-health.sh` stopped without a result when the log was older than one hour. It now gives a warning and goes on.
+- `bot-backup.sh` failed every time a folder inside the bot folder had its own `.env`. A `.env` in any folder is now left out.
+- A backup that was broken off kept the normal name of a finished one. The archive now ends in `.partial` until it is complete and checked.
+- The bot's own messages never reached the service log. Python writes its log messages to stderr, and the service passed on only stdout. The service now passes on both.
+- With that change, a kept `bot.py` of your own could write the bot token to the service log: at `INFO`, the `httpx` library logs every request URL, and those URLs contain the token (the template quiets it since v1.0.1). The bootstrap now looks for the usual ways to set up logging, not for every possible one. It stops before it registers or restarts the service and shows the line to add. If it finds a setup that it can't judge, it stops too; `--allow-token-in-log` makes it go on.
+- When Telegram rejected the token, python-telegram-bot wrote that token into its error text. The template now ends with a plain message, and it replaces the token in everything it logs. A `bot.py` you edited keeps its old code. For this change, take the new template with `--replace-edited` (your copy is backed up first) and put your edits back in.
+- The `.gitignore` entry for logs did not match the service log. It is now `logs/`.
+- With `--bot-name`, the state file and the summary showed the `BOT_NAME` from `.env` instead.
+
+### Docs
+
+- The helper commands start with `~/termux-telegram-bot/`, so they work from any folder, and the guides say where to run the bootstrap.
+- New: how to update the kit, where the service log is, what to do about a second running copy of the bot (`Conflict` in the log), what the three `Conflict` texts mean, and that your own `--bot-path` and `--bot-name` are needed on every run.
+- `--minimal` does the same as the default. The docs now say so.
+- The release notes are for this version. They stopped at v1.0.0 and said that no token gets into the logs, but that version's template printed it in its log output.
+
+### Not tested
+
+No Android device run. Checks were `bash -n`, the scripts against stand-ins for `curl`, `jq` and `sv`, and the bot template on Linux with python-telegram-bot 22.8 against a local stand-in for the Bot API, before and after each fix.
+
 ## v1.0.2 — 2026-12-23
 
 ### Fixed

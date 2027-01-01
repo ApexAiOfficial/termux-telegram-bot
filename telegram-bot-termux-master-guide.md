@@ -101,6 +101,14 @@ Do not put the token in the shell command. Do not print it.
 
 ## 9. Bootstrap flags
 
+Run the bootstrap commands below from the kit folder. If you are somewhere else, go there first:
+
+```bash
+cd ~/termux-telegram-bot
+```
+
+If you chose your own `--bot-path` or `--bot-name`, give the same options every time you run the bootstrap or a helper script. Without them the defaults are used: `~/telegram-bot` and `telegram-bot`.
+
 ### `--bot-path PATH`
 
 Sets the deployed bot directory.
@@ -121,7 +129,7 @@ The service name is derived safely from this value.
 
 ### `--minimal`
 
-Keeps setup to the required Python bot foundation.
+The same as the default today. The kit installs only what the Python bot needs, with or without this option.
 
 ```bash
 bash telegram-bot-termux-bootstrap.sh --minimal
@@ -135,6 +143,23 @@ replaced file is backed up to `BOT_PATH/.telegram-kit-backups` first.
 
 ```bash
 bash telegram-bot-termux-bootstrap.sh --replace-edited
+```
+
+### `--allow-token-in-log`
+
+At `INFO` level, the `httpx` library logs every request URL, and those URLs contain the bot token. The
+template prevents that. If you keep your own `bot.py`, the bootstrap reads it before it registers the
+service. When the token would end up in the service log, or when it can't tell, it stops and shows the line
+to add:
+
+```python
+logging.getLogger("httpx").setLevel(logging.WARNING)
+```
+
+Use this flag only if you know that your `bot.py` keeps the token out of the log in another way.
+
+```bash
+bash telegram-bot-termux-bootstrap.sh --allow-token-in-log
 ```
 
 ### `--dry-run`
@@ -308,7 +333,7 @@ The bootstrap requires `getMe` success before service registration.
 The helper script also performs this check:
 
 ```bash
-termux-telegram-bot/scripts/telegram-api-check.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/telegram-api-check.sh --bot-path "$HOME/telegram-bot"
 ```
 
 The helper does not print the full API URL.
@@ -343,6 +368,14 @@ If `.env` disappears later, the service run script fails clearly instead of sile
 
 Logs help diagnose process behavior. Logs are not the token safety mechanism. Token safety comes from not printing the token in the first place.
 
+The service log is the file `current` in `logs/<service name>` inside the bot folder:
+
+```bash
+tail -n 50 ~/telegram-bot/logs/telegram-telegram-bot/current
+```
+
+The starter bot writes a few lines when it starts and then only when something goes wrong, so a quiet log is normal.
+
 The kit avoids logging the token. When using logs, inspect status and metadata first. Do not paste private log files publicly without reviewing them.
 
 ## 22. State JSON
@@ -374,17 +407,15 @@ read that folder. Shared storage works too (`--backup-dir /sdcard/TermuxBackups`
 
 It leaves out exactly these:
 
-- `.env`
-- `venv`
-- `logs`
-- `__pycache__`, `*.pyc`, `*.pyo`
-- `build`, `dist`
-- `.telegram-kit-backups`
+- in any folder: `.env`, `__pycache__`, `*.pyc`, `*.pyo`
+- at the top of the bot folder: `venv`, `logs`, `build`, `dist`, `.telegram-kit-backups`
 
 Everything else in the bot folder goes in, including databases or session files your bot creates. Look
 through an archive with `tar -tzf FILE` before you share or upload it.
 
 `.env.example` is allowed because it contains only placeholder structure.
+
+The archive gets its real name only when it is complete and checked. A file that ends in `.partial` is a backup that was broken off, for example because Android stopped Termux. Delete it and run the backup again.
 
 ## 24. Rollback limitations
 
@@ -409,7 +440,7 @@ If a token leaks, revoke and replace it through BotFather.
 Checks `.env`, validates token shape privately, and confirms Telegram `getMe`.
 
 ```bash
-termux-telegram-bot/scripts/telegram-api-check.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/telegram-api-check.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ### `delete-webhook-helper.sh`
@@ -419,13 +450,13 @@ Clears webhook state so long polling can work.
 Default behavior does not drop pending updates.
 
 ```bash
-termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"
 ```
 
 Only use pending-update drop when you explicitly choose that tradeoff:
 
 ```bash
-termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot" --drop-pending-updates
+~/termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot" --drop-pending-updates
 ```
 
 ### `bot-status.sh`
@@ -433,7 +464,7 @@ termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-
 Shows local files, service status, state path, and log metadata without reading token contents.
 
 ```bash
-termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ### `bot-health.sh`
@@ -441,7 +472,7 @@ termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
 Performs required health checks, including Telegram API connectivity through the adjacent API helper.
 
 ```bash
-termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
 ```
 
 Recent logs do not prove the bot is healthy. Restart loops can also create fresh logs.
@@ -451,22 +482,26 @@ Recent logs do not prove the bot is healthy. Restart loops can also create fresh
 Creates a backup that leaves out `.env`, venv, logs and caches:
 
 ```bash
-termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ### `bot-update.sh`
 
 Updates template files you have not edited and reinstalls requirements in the venv. Edited `bot.py`,
-`requirements.txt` and `README.md` are kept unless you add `--replace-edited`:
+`requirements.txt` and `README.md` are kept unless you add `--replace-edited`. The new templates come
+with the kit, so get its new version first:
 
 ```bash
-termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
+git -C ~/termux-telegram-bot pull
+~/termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
 ```
+
+The helper does not touch the service itself. Run the bootstrap again when a new version changes the service (the changelog says so).
 
 Restart only when explicitly requested:
 
 ```bash
-termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --restart-service
+~/termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --restart-service
 ```
 
 ## 26. What to do after installation
@@ -482,13 +517,13 @@ Send `/ping` to your bot in a private chat. A `pong` reply means it works.
 Run health checks:
 
 ```bash
-termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
 ```
 
 Back up safe files:
 
 ```bash
-termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
 ```
 
 Inspect state:

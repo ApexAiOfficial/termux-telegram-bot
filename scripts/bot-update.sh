@@ -173,7 +173,7 @@ append_gitignore() {
   touch "$file"
   chmod 600 "$file"
   local entry
-  for entry in ".env" "venv/" "__pycache__/" "*.pyc" "*.pyo" "logs/*.log"; do
+  for entry in ".env" "venv/" "__pycache__/" "*.pyc" "*.pyo" "logs/"; do
     if ! awk -v wanted="$entry" '{gsub(/^[ \t]+|[ \t]+$/, "", $0); if ($0 == wanted) found=1} END {exit(found ? 0 : 1)}' "$file"; then
       printf '%s\n' "$entry" >> "$file"
     fi
