@@ -61,7 +61,7 @@ termux-telegram-bot/
 | 🚀 `telegram-bot-termux-bootstrap.sh` | Deploy the single Python Telegram bot after configuration is ready. |
 | 📁 `--bot-path PATH` | Choose the deployed bot directory. |
 | 🏷️ `--bot-name NAME` | Choose the logical service name. |
-| 🧱 `--minimal` | Keep setup to the required Python bot foundation. |
+| 🧱 `--minimal` | Same as the default today: the kit installs only what the bot needs, with or without it. |
 | ♻️ `--replace-edited` | Replace an edited `bot.py`, `requirements.txt` or `README.md` with the template (backed up first). Without it your edits are kept. |
 | ❓ `--help` | Show flags, variables, token rules, service gate, and rollback limits. |
 | 🤖 `templates/python-telegram-bot/bot.py` | Starter Python bot with `/start` and `/ping`. |
@@ -131,6 +131,8 @@ This time it checks `.env`, runs Telegram `getMe`, and registers the runit servi
 Rerunning it is safe: if you edited `bot.py`, `requirements.txt` or the bot's `README.md`, your copies are
 kept (add `--replace-edited` if you really want the template back; your copy is backed up first).
 
+If you chose your own `--bot-path` or `--bot-name`, give the same options every time you run the bootstrap or a helper script. Without them the defaults are used: `~/telegram-bot` and `telegram-bot`.
+
 ### 6. Start the service and test the bot
 
 Writing service files doesn't start them. `termux-services` runs its service daemon from a new Termux
@@ -147,6 +149,17 @@ show `run:`. The service name is `telegram-` plus your `--bot-name` (default `te
 
 Now the real test: open your bot in Telegram, in a private chat, and send `/ping`. It should answer
 `pong`. `getMe` only proves the token works; `/ping` proves the bot is running and receiving messages.
+
+### 7. Update later
+
+Get the new version of the kit, then run the bootstrap again. It updates the files you have not edited,
+writes the service again and restarts the bot:
+
+```bash
+cd ~/termux-telegram-bot
+git pull
+bash telegram-bot-termux-bootstrap.sh
+```
 
 ## Token safety model
 
@@ -180,7 +193,9 @@ Webhook hosting is not the default because Android and mobile networks are not i
 
 `bot-backup.sh` writes its archive to `~/telegram-bot-backups`, which only Termux can read. You can pick shared storage with `--backup-dir /sdcard/TermuxBackups` (after `termux-setup-storage`), but other apps with storage access can read it there.
 
-The archive leaves out `.env`, venv, logs, `__pycache__`, `*.pyc`/`*.pyo`, `build`, `dist`, and the kit's own backup folder. Everything else in the bot folder goes in, including any database or session file your bot creates. Look through an archive with `tar -tzf FILE` before you share or upload it.
+The archive leaves out `.env`, `__pycache__` and `*.pyc`/`*.pyo` files in any folder, and `venv`, `logs`, `build`, `dist` and the kit's own backup folder (`.telegram-kit-backups`) at the top of the bot folder. Everything else in the bot folder goes in, including any database or session file your bot creates. Look through an archive with `tar -tzf FILE` before you share or upload it.
+
+A file that ends in `.partial` is a backup that was broken off, for example because Android stopped Termux. Delete it and run the backup again.
 
 Restore is manual. No automatic restore script is included.
 

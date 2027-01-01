@@ -10,6 +10,10 @@ git clone https://github.com/ApexAiOfficial/termux-telegram-bot.git
 cd ~/termux-telegram-bot
 ```
 
+The bootstrap commands below need this folder. Come back with `cd ~/termux-telegram-bot` if you have left it.
+
+If you chose your own `--bot-path` or `--bot-name`, give the same options every time you run the bootstrap or a helper script. Without them the defaults are used: `~/telegram-bot` and `telegram-bot`.
+
 ## Dry run
 
 ```bash
@@ -36,6 +40,8 @@ bash telegram-bot-termux-bootstrap.sh --bot-name my-bot
 
 ## Minimal mode
 
+The same as the default today.
+
 ```bash
 bash telegram-bot-termux-bootstrap.sh --minimal
 ```
@@ -60,57 +66,58 @@ Put the BotFather token inside `.env` privately. Do not paste the token into a s
 ## API check
 
 ```bash
-termux-telegram-bot/scripts/telegram-api-check.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/telegram-api-check.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ## Delete webhook without dropping updates
 
 ```bash
-termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ## Delete webhook with explicit pending-update drop
 
 ```bash
-termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot" --drop-pending-updates
+~/termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot" --drop-pending-updates
 ```
 
 ## Bot status
 
 ```bash
-termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ## Bot health
 
 ```bash
-termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ## Bot backup
 
 ```bash
-termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-backup.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ## Bot update
 
-Keeps your edited `bot.py`, `requirements.txt` and `README.md`:
+Get the new version of the kit, then update. Your edited `bot.py`, `requirements.txt` and `README.md` are kept:
 
 ```bash
-termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
+git -C ~/termux-telegram-bot pull
+~/termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot"
 ```
 
 Replace edited files with the template (backed up first):
 
 ```bash
-termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --replace-edited
+~/termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --replace-edited
 ```
 
 ## Bot update with service restart
 
 ```bash
-termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --restart-service
+~/termux-telegram-bot/scripts/bot-update.sh --bot-path "$HOME/telegram-bot" --restart-service
 ```
 
 ## Start the service
@@ -146,6 +153,12 @@ Prefer service status and metadata first:
 ls -lah "$HOME/telegram-bot/logs"
 ```
 
+The last lines of the log:
+
+```bash
+tail -n 50 "$HOME/telegram-bot/logs/telegram-telegram-bot/current"
+```
+
 When viewing logs, do not paste private logs publicly until you review them.
 
 ## State JSON
@@ -157,9 +170,10 @@ python -m json.tool "$HOME/.termux-kit/telegram-bot-termux-state.json"
 ## Troubleshooting entry points
 
 ```bash
+cd ~/termux-telegram-bot
 bash telegram-bot-termux-bootstrap.sh --dry-run
-termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
-termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-status.sh --bot-path "$HOME/telegram-bot"
+~/termux-telegram-bot/scripts/bot-health.sh --bot-path "$HOME/telegram-bot"
 ```
 
 ## Token safety reminders
