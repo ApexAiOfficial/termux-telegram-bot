@@ -92,11 +92,14 @@ telegram_getme() {
   command -v curl >/dev/null 2>&1 || fail "curl is required."
   command -v jq >/dev/null 2>&1 || fail "jq is required for conservative API response validation."
 
-  local curl_config response_file
-  curl_config="$(mktemp)"
-  response_file="$(mktemp)"
-  chmod 600 "$curl_config" "$response_file"
-  trap 'rm -f "$curl_config" "$response_file"' EXIT
+  # Not local: the EXIT trap runs after this function has returned, and the
+  # curl config holds the token.
+  CURL_CONFIG=""
+  RESPONSE_FILE=""
+  trap 'rm -f "$CURL_CONFIG" "$RESPONSE_FILE"' EXIT
+  CURL_CONFIG="$(mktemp)"
+  RESPONSE_FILE="$(mktemp)"
+  chmod 600 "$CURL_CONFIG" "$RESPONSE_FILE"
 
   {
     printf 'url = "https://api.telegram.org/bot%s/getMe"\n' "$BOT_TOKEN"
@@ -104,14 +107,14 @@ telegram_getme() {
     printf 'show-error\n'
     printf 'fail\n'
     printf 'max-time = %s\n' "$HTTP_TIMEOUT"
-    printf 'output = "%s"\n' "$response_file"
-  } > "$curl_config"
+    printf 'output = "%s"\n' "$RESPONSE_FILE"
+  } > "$CURL_CONFIG"
 
-  if ! curl --config "$curl_config" >/dev/null 2>&1; then
+  if ! curl --config "$CURL_CONFIG" >/dev/null 2>&1; then
     fail "Telegram getMe failed. Likely causes: missing .env, placeholder token, invalid token, network unavailable, or Telegram unavailable."
   fi
 
-  if jq -e '.ok == true and .result.is_bot == true' "$response_file" >/dev/null 2>&1; then
+  if jq -e '.ok == true and .result.is_bot == true' "$RESPONSE_FILE" >/dev/null 2>&1; then
     pass "Telegram API getMe confirmed a valid bot."
   else
     fail "Telegram replied, but getMe did not confirm a valid bot."

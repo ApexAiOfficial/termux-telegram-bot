@@ -145,7 +145,8 @@ check_log_freshness() {
     warn "No service log file found. This may be normal before service start."
     return
   fi
-  python - "$log_file" <<'PY'
+  local rc=0
+  python - "$log_file" <<'PY' || rc=$?
 import os, sys, time
 path = sys.argv[1]
 age = time.time() - os.path.getmtime(path)
@@ -153,11 +154,10 @@ print(f"[INFO] Log file age seconds: {int(age)}")
 if age > 3600:
     sys.exit(2)
 PY
-  local rc=$?
   if [[ "$rc" -eq 0 ]]; then
     pass "Service log file was updated recently."
   else
-    warn "Service log file is older than one hour."
+    warn "Service log file is older than one hour. That is normal for a bot that had nothing to report."
   fi
   info "Recent logs do not prove the bot is healthy; restart loops can also create fresh logs."
 }
