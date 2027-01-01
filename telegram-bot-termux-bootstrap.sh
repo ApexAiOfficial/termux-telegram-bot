@@ -606,7 +606,7 @@ require_token_free_log() {
   check_httpx_logging "${BOT_PATH}/bot.py" || rc=$?
   [[ "$rc" -ne 0 ]] || return 0
   case "$rc" in
-    3) reason="Your bot.py would write the bot token to the service log: its logging lets the httpx library log every request URL, and those URLs contain the token." ;;
+    3) reason="Your bot.py may write the bot token to the service log: its logging lets the httpx library log every request URL, and those URLs contain the token." ;;
     *) reason="This script can't tell whether your bot.py keeps the bot token out of the service log." ;;
   esac
   if [[ "$ALLOW_TOKEN_IN_LOG" -eq 1 ]]; then
