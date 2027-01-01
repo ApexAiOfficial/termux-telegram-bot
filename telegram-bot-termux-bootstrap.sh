@@ -16,6 +16,7 @@ HTTP_TIMEOUT="${HTTP_TIMEOUT:-8}"
 MINIMAL=0
 DRY_RUN=0
 REPLACE_EDITED=0
+ALLOW_TOKEN_IN_LOG=0
 PYTHON_BIN=""
 
 TERMUX_HOME="${HOME:-}"
@@ -70,6 +71,9 @@ Options:
   --replace-edited  Replace bot.py, requirements.txt and README.md even if you edited
                     them. Without this flag your edited copies are kept. A backup of
                     each replaced file goes to BOT_PATH/.telegram-kit-backups first.
+  --allow-token-in-log
+                    Go on although the check below says that your own bot.py may write
+                    the bot token to the service log. Use it only if you know it doesn't.
   --dry-run         Validate and print the plan. Writes no files, installs no packages,
                     creates no venv, performs no Telegram API call, and creates no service.
   --help            Show this help text.
@@ -96,6 +100,12 @@ API and service gate:
   Service registration occurs only after packages, template deployment, venv creation,
   requirement installation, operator-created .env validation, and Telegram getMe success.
   Missing .env is a normal pre-configuration state; no crash-loop service is created.
+
+Log check:
+  At INFO level, the httpx library logs every request URL, and those URLs contain
+  the bot token. This script reads bot.py, and its own modules that it imports,
+  before it registers the service. If they turn on INFO logging, or set a level it
+  can't work out, and do not quiet httpx, it stops and shows the line to add.
 
 Starting the service:
   The termux-services daemon starts with a new Termux session. If it is already
@@ -153,6 +163,10 @@ parse_args() {
         ;;
       --replace-edited)
         REPLACE_EDITED=1
+        shift
+        ;;
+      --allow-token-in-log)
+        ALLOW_TOKEN_IN_LOG=1
         shift
         ;;
       --dry-run)
@@ -326,11 +340,13 @@ Resolved configuration:
   HTTP_TIMEOUT=${HTTP_TIMEOUT}
   minimal_mode=$(bool_word "$MINIMAL")
   replace_edited=$(bool_word "$REPLACE_EDITED")
+  allow_token_in_log=$(bool_word "$ALLOW_TOKEN_IN_LOG")
 
 Planned actions for a real run:
   1. Install required Python bot packages only.
   2. Copy template files from ${TEMPLATE_DIR}. An edited bot.py,
      requirements.txt or README.md is kept unless --replace-edited is given.
+     Stop if your own bot.py would write the token to the service log.
   3. Preserve operator-created .env if it exists.
   4. Create venv under BOT_PATH/venv.
   5. Install requirements from BOT_PATH/requirements.txt.
@@ -498,12 +514,118 @@ append_gitignore_entries() {
   done
 }
 
-# A bot.py from v1.0.0 that was edited is kept, and it has no httpx line. httpx
-# then logs every request URL, and those URLs contain the bot token.
-warn_if_httpx_logs_token() {
-  if grep -q 'basicConfig' "${BOT_PATH}/bot.py" && ! grep -Eq "getLogger\\(['\"]httpx" "${BOT_PATH}/bot.py"; then
-    warn "Your bot.py does not quiet the httpx logger, so the bot token can end up in the service log. Add this line after logging.basicConfig(...):  logging.getLogger(\"httpx\").setLevel(logging.WARNING)"
+# Says whether a bot.py keeps httpx's request lines, which contain the bot token,
+# out of its log. It only reads the files and never runs them. Exit codes:
+# 0 fine, 3 the token would be logged, 4 can't tell.
+check_httpx_logging() {
+  "$PYTHON_BIN" - "$1" <<'PYTERMUX'
+import ast, os, sys
+
+LOUD, QUIET = {"INFO", "DEBUG", "NOTSET"}, {"WARNING", "WARN", "ERROR", "CRITICAL", "FATAL"}
+
+
+def level(node):
+    name = None
+    if isinstance(node, ast.Attribute):
+        name = node.attr
+    elif isinstance(node, ast.Name):
+        name = node.id
+    elif isinstance(node, ast.Constant):
+        name = node.value.upper() if isinstance(node.value, str) else node.value
+    if isinstance(name, int):
+        return "quiet" if name >= 30 else "loud"
+    return "loud" if name in LOUD else "quiet" if name in QUIET else "unknown"
+
+
+def called(node):
+    return getattr(node.func, "attr", getattr(node.func, "id", "")) if isinstance(node, ast.Call) else ""
+
+
+def main(start):
+    folder, todo, seen, trees = os.path.dirname(start), [start], set(), []
+    while todo:
+        path = todo.pop()
+        if path in seen or not os.path.isfile(path):
+            continue
+        seen.add(path)
+        try:
+            with open(path, "rb") as handle:
+                tree = ast.parse(handle.read())
+        except (SyntaxError, ValueError, OSError):
+            return 4
+        trees.append(tree)
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                names = [base] + [(base + "." + alias.name).strip(".") for alias in node.names]
+            for name in filter(None, names):
+                place = os.path.join(folder, *name.split("."))
+                todo += [place + ".py", os.path.join(place, "__init__.py")]
+    nodes = [node for tree in trees for node in ast.walk(tree)]
+    roots = set()
+    for node in nodes:
+        if isinstance(node, ast.Assign) and called(node.value) == "getLogger" and not node.value.args:
+            roots |= {target.id for target in node.targets if isinstance(target, ast.Name)}
+    found, httpx = {"quiet"}, False
+    for node in nodes:
+        if isinstance(node, ast.Constant) and node.value == "httpx":
+            httpx = True
+        name = called(node)
+        if name == "basicConfig":
+            given = [k.value for k in node.keywords if k.arg == "level"]
+            if any(k.arg is None for k in node.keywords):
+                found.add("unknown")
+            found.update(level(value) for value in given)
+        elif name in ("dictConfig", "fileConfig"):
+            found.add("unknown")
+        elif name == "setLevel" and node.args and isinstance(node.func, ast.Attribute):
+            owner = node.func.value
+            if called(owner) == "getLogger" and owner.args:
+                target = owner.args[0]
+                if isinstance(target, ast.Constant) and target.value == "httpx" and level(node.args[0]) == "loud":
+                    return 3
+            elif (called(owner) == "getLogger" or getattr(owner, "attr", "") == "root"
+                  or getattr(owner, "id", "") in roots):
+                found.add(level(node.args[0]))
+    if httpx:
+        return 0
+    return 3 if "loud" in found else 4 if "unknown" in found else 0
+
+
+sys.exit(main(os.path.abspath(sys.argv[1])))
+PYTERMUX
+}
+
+# An edited bot.py is kept, and one from v1.0.0 lets httpx log the token. The
+# service passes Python's log on to a file, so stop before anything is registered.
+require_token_free_log() {
+  local rc=0 reason
+  check_httpx_logging "${BOT_PATH}/bot.py" || rc=$?
+  [[ "$rc" -ne 0 ]] || return 0
+  case "$rc" in
+    3) reason="Your bot.py would write the bot token to the service log: its logging lets the httpx library log every request URL, and those URLs contain the token." ;;
+    *) reason="This script can't tell whether your bot.py keeps the bot token out of the service log." ;;
+  esac
+  if [[ "$ALLOW_TOKEN_IN_LOG" -eq 1 ]]; then
+    warn "${reason} Going on because of --allow-token-in-log."
+    return 0
   fi
+  log_line "[FAIL] ${reason}" >&2
+  cat <<NEXT >&2
+
+Add this line to ${BOT_PATH}/bot.py, below the lines that set up logging:
+
+  logging.getLogger("httpx").setLevel(logging.WARNING)
+
+Then run this bootstrap again. If you know that the token stays out of the log,
+add --allow-token-in-log instead.
+
+No service was registered or restarted in this run.
+NEXT
+  exit 1
 }
 
 # Deploys the Python bot template to BOT_PATH without creating or overwriting the operator .env.
@@ -518,7 +640,6 @@ deploy_template() {
   append_gitignore_entries
   TEMPLATE_STATUS="deployed"
   ok "Template deployed to BOT_PATH without creating or overwriting .env."
-  warn_if_httpx_logs_token
 }
 
 # Creates the Python venv, upgrades pip, and installs requirements; pip failure exits before service registration.
@@ -804,6 +925,7 @@ main() {
   info "Starting Telegram Bot Termux Kit bootstrap."
   install_packages
   deploy_template
+  require_token_free_log
   create_venv_and_install_requirements
   ensure_env_file_exists_and_private
   validate_env_token_safely

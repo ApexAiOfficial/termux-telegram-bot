@@ -145,6 +145,23 @@ replaced file is backed up to `BOT_PATH/.telegram-kit-backups` first.
 bash telegram-bot-termux-bootstrap.sh --replace-edited
 ```
 
+### `--allow-token-in-log`
+
+At `INFO` level, the `httpx` library logs every request URL, and those URLs contain the bot token. The
+template prevents that. If you keep your own `bot.py`, the bootstrap reads it before it registers the
+service. When the token would end up in the service log, or when it can't tell, it stops and shows the line
+to add:
+
+```python
+logging.getLogger("httpx").setLevel(logging.WARNING)
+```
+
+Use this flag only if you know that your `bot.py` keeps the token out of the log in another way.
+
+```bash
+bash telegram-bot-termux-bootstrap.sh --allow-token-in-log
+```
+
 ### `--dry-run`
 
 Shows the plan without writing files, installing packages, creating a venv, making an API call, or creating a service.

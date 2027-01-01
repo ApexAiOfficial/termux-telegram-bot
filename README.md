@@ -63,6 +63,7 @@ termux-telegram-bot/
 | 🏷️ `--bot-name NAME` | Choose the logical service name. |
 | 🧱 `--minimal` | Same as the default today: the kit installs only what the bot needs, with or without it. |
 | ♻️ `--replace-edited` | Replace an edited `bot.py`, `requirements.txt` or `README.md` with the template (backed up first). Without it your edits are kept. |
+| 🔎 `--allow-token-in-log` | Go on although your own `bot.py` may write the bot token to the service log. Use it only if you know it doesn't. |
 | ❓ `--help` | Show flags, variables, token rules, service gate, and rollback limits. |
 | 🤖 `templates/python-telegram-bot/bot.py` | Starter Python bot with `/start` and `/ping`. |
 | 📌 `templates/python-telegram-bot/requirements.txt` | Python dependency range `python-telegram-bot>=22.0,<23.0` (any 22.x release). |

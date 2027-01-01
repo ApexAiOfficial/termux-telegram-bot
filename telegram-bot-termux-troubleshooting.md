@@ -264,7 +264,7 @@ A webhook conflict can prevent long polling from receiving updates. The delete h
 
 ## 23. Webhook conflict or long polling conflict
 
-The service log shows `Conflict`. Its text tells you which of the two it is.
+The service log shows `Conflict`. Its text tells you which case it is.
 
 `terminated by other getUpdates request` means a second copy of the bot is running with the same token: on a computer, in another Termux session, or as a second service. Stop the other copy. If you changed `--bot-name`, the service with the old name is still on. Turn it off:
 
@@ -272,7 +272,15 @@ The service log shows `Conflict`. Its text tells you which of the two it is.
 sv-disable telegram-telegram-bot
 ```
 
-`can't use getUpdates method while webhook is active` means a webhook is set. Use the delete-only helper:
+`terminated by setWebhook request` means that something set a webhook for this bot while it was polling: another program, a hosting service or a command with the same token. `can't use getUpdates method while webhook is active` means that this webhook is still set.
+
+Restart the bot. python-telegram-bot deletes the webhook when polling starts:
+
+```bash
+sv restart telegram-telegram-bot
+```
+
+If the message comes back, something sets the webhook again. Find that program and stop it. To delete the webhook without a restart, use the delete-only helper:
 
 ```bash
 ~/termux-telegram-bot/scripts/delete-webhook-helper.sh --bot-path "$HOME/telegram-bot"

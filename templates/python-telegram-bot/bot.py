@@ -16,12 +16,20 @@ import os
 import logging
 
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
+class HideTokenFormatter(logging.Formatter):
+    """Replace the bot token in every log line, error details included."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        text = super().format(record)
+        token = os.environ.get("BOT_TOKEN", "").strip()
+        return text.replace(token, "[BOT_TOKEN]") if token else text
+
+
+log_handler = logging.StreamHandler()
+log_handler.setFormatter(HideTokenFormatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+logging.basicConfig(level=logging.INFO, handlers=[log_handler])
 # httpx logs every request URL at INFO, and Bot API URLs contain the bot token.
-# Keep it at WARNING so the token never reaches the runit service logs.
+# Keep it at WARNING: the log stays short, and the URLs stay out of it.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("telegram_bot_template")
 
@@ -93,7 +101,16 @@ def main() -> None:
     token = get_bot_token()
     application = build_application(token)
     logger.info("Starter bot configured; starting long polling.")
-    application.run_polling()
+
+    from telegram.error import InvalidToken
+
+    try:
+        application.run_polling()
+    except InvalidToken:
+        # The library puts the token into this error's text. End with our own text instead.
+        raise SystemExit(
+            "Telegram rejected BOT_TOKEN. Check it in .env, or get a new one from @BotFather."
+        ) from None
 
 
 if __name__ == "__main__":
